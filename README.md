@@ -27,7 +27,7 @@ A full native Android application stack has been designed, implemented, and veri
 - **Low-Memory Buffer Tuning**: Custom `DefaultLoadControl` configured for low-RAM hardware (buffer parameters: 5s min, 15s max, 2.5s playback start buffer, ~10 MB RAM budget).
 - **Playback Lifecycle**: Strict single-player instance model in [PlayerActivity.kt](file:///home/linus/Desktop/tv/app/src/main/java/com/litetv/app/PlayerActivity.kt) with automatic resource release upon exit or backgrounding.
 - **Buffering & Error Handling**: On-screen buffering indicators, auto-retry logic with exponential backoff for flaky network streams, and error diagnostics overlay.
-- **OSD Channel Info Overlay**: Auto-hiding 5-second channel banner displaying channel title and group category.
+- **OSD Channel Info & Playback Controls**: Auto-hiding 5-second channel banner plus an on-video TV control overlay (Play/Pause, Prev/Next, **LIVE** badge vs DVR seekbar with **Go Live**, `AudioManager.STREAM_MUSIC` volume/mute controls, Media3 video quality selector, and a bounded `RecyclerView`-based in-player channel browser).
 
 ### 4. TV D-Pad Remote Navigation & UI
 - **Complete D-Pad Key Handling**:
@@ -41,15 +41,15 @@ A full native Android application stack has been designed, implemented, and veri
 - **Universal Launcher Compatibility**: Configured `AndroidManifest.xml` with both `LEANBACK_LAUNCHER` and standard `LAUNCHER` intent filters, allowing installation on Android TV, non-leanback TV boxes, and standard Android devices.
 
 ### 5. Settings & Playlist Source Switcher
-- **Dedicated Settings Screen**: [SettingsActivity.kt](file:///home/linus/Desktop/tv/app/src/main/java/com/litetv/app/SettingsActivity.kt) enables switching between preset feeds:
+- **Dedicated Settings Screen**: [SettingsActivity.kt](file:///home/linus/Desktop/tv/app/src/main/java/com/litetv/app/SettingsActivity.kt) enables switching between preset feeds (with labels and actions bound from the same source config):
   - IPTV-Org India (`https://iptv-org.github.io/iptv/countries/in.m3u`)
   - IPTV-Org News (`https://iptv-org.github.io/iptv/categories/news.m3u`)
   - World IPTV (`https://romaxa55.github.io/world_ip_tv/output/index.m3u`)
-- **Custom M3U Input**: Input any HTTP/HTTPS M3U playlist URL via on-screen keyboard.
-- **Live Status Diagnostics**: Displays last updated timestamp and parsed channel count, with manual refresh capabilities.
+- **Custom M3U Input & Atomic Switching**: Input any HTTP/HTTPS M3U playlist URL via on-screen keyboard with persistent Active indication and URL restoration; failed switches preserve the prior active source, catalogue, and disk cache.
+- **Live Status Diagnostics**: Loads cached catalogue state on open, displays last updated timestamp and parsed channel count, and provides persistent inline progress/feedback during source switches and refreshes.
 
 ### 6. Memory & Performance Optimizations
-- **Bounded LRU Bitmap Cache**: [ImageCache.kt](file:///home/linus/Desktop/tv/app/src/main/java/com/litetv/app/cache/ImageCache.kt) capped at 20 channel logos, downsampling bitmaps to 96×96 using `RGB_565` (50% memory savings vs `ARGB_8888`).
+- **Bounded LRU Bitmap Cache**: [ImageCache.kt](file:///home/linus/Desktop/tv/app/src/main/java/com/litetv/app/cache/ImageCache.kt) capped at 20 channel logos, downsampling bitmaps to 96×96 using `RGB_565` (50% memory savings vs `ARGB_8888`), with `ImageLoadCoordinator` deduplicating in-flight requests and notifying all `WeakReference`-tracked waiting views.
 - **Standard Heap Operation**: Configured `largeHeap="false"` in manifest to ensure the application runs reliably within a strict ~60 MB memory ceiling.
 
 ### 7. Automatic Updates & Server-Driven Configuration Architecture
@@ -57,7 +57,7 @@ A full native Android application stack has been designed, implemented, and veri
 - **Atomic Cache & Rollback**: [DiskCache.kt](file:///home/linus/Desktop/tv/app/src/main/java/com/litetv/app/cache/DiskCache.kt) writes all downloads to temporary files first with `fsync`, atomically renaming them upon successful completion. Preserves `.bak` snapshots of the last known-good files, enabling instantaneous rollback if remote data fails validation or power is abruptly interrupted.
 - **Granular Catalogue Diffing**: [CatalogueDiff.kt](file:///home/linus/Desktop/tv/app/src/main/java/com/litetv/app/iptv/CatalogueDiff.kt) computes additions, removals, renames, category shifts, and logo updates across catalogue revisions.
 - **Synchronized Live Search Index**: [ChannelSearchIndex.kt](file:///home/linus/Desktop/tv/app/src/main/java/com/litetv/app/iptv/ChannelSearchIndex.kt) maintains a zero-allocation, thread-safe token index matching channel names, groups, and prefixes. Re-indexes automatically whenever the underlying catalogue updates and connects directly to the TV-optimized [SearchDialog.kt](file:///home/linus/Desktop/tv/app/src/main/java/com/litetv/app/iptv/SearchDialog.kt).
-- **Native Android Binary Updates**: [AppUpdateManager.kt](file:///home/linus/Desktop/tv/app/src/main/java/com/litetv/app/update/AppUpdateManager.kt) clearly distinguishes content/SDUI updates from native application binary updates. For binary updates, it validates HTTPS endpoints, verifies SHA-256 cryptographic signatures, checks `canRequestPackageInstalls()`, and triggers standard Android `PackageInstaller` via `FileProvider` with user consent. Never bypasses Android security controls or runs remote executable code.
+- **Native Android Binary Updates**: [AppUpdateManager.kt](file:///home/linus/Desktop/tv/app/src/main/java/com/litetv/app/update/AppUpdateManager.kt) clearly distinguishes content/SDUI updates from native application binary updates. It prompts for user confirmation before downloading, reports determinate/indeterminate download progress (Downloading, Verifying, Ready to install) with cancellation and incomplete-APK cleanup, validates HTTPS endpoints, verifies SHA-256 cryptographic signatures, checks `canRequestPackageInstalls()`, and triggers standard Android `PackageInstaller` via `FileProvider` with user consent. Never bypasses Android security controls or runs remote executable code.
 - **Background Periodic Syncing**: [UpdateSyncScheduler.kt](file:///home/linus/Desktop/tv/app/src/main/java/com/litetv/app/update/UpdateSyncScheduler.kt) and [UpdateSyncJobService.kt](file:///home/linus/Desktop/tv/app/src/main/java/com/litetv/app/update/UpdateSyncJobService.kt) schedule periodic checks with Android's native `JobScheduler` without adding external library bloat. Playback lifecycle is monitored in [PlayerActivity.kt](file:///home/linus/Desktop/tv/app/src/main/java/com/litetv/app/PlayerActivity.kt) to ensure background updates never interrupt active video streams.
 - **Diagnostic Inspection**: [SettingsActivity.kt](file:///home/linus/Desktop/tv/app/src/main/java/com/litetv/app/SettingsActivity.kt) displays real-time sync results, catalogue diff counters, active source URLs, SDUI config status, and manual update checks.
 

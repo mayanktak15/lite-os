@@ -1,5 +1,8 @@
 package com.litetv.app
 
+import android.app.AlertDialog
+import android.content.Context
+import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -8,12 +11,17 @@ import android.view.KeyEvent
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.ui.PlayerView
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.litetv.app.iptv.Channel
 import com.litetv.app.iptv.PlaylistRepository
 import com.litetv.app.player.PlaybackErrorInfo
 import com.litetv.app.player.PlaybackState
+import com.litetv.app.player.PlayerChannelAdapter
 import com.litetv.app.player.PlayerManager
 
 /**
@@ -65,6 +73,33 @@ class PlayerActivity : AppCompatActivity(), PlayerManager.PlayerListener {
     private lateinit var btnNextChannel: Button
     private lateinit var btnBack: Button
 
+    // Playback controls overlay & channel browser
+    private lateinit var playerControlsOverlay: View
+    private lateinit var overlayChannelTitle: TextView
+    private lateinit var overlayLiveBadge: TextView
+    private lateinit var overlayTimeText: TextView
+    private lateinit var overlaySeekRow: View
+    private lateinit var playerSeekBar: SeekBar
+    private lateinit var btnGoLive: Button
+    private lateinit var btnOverlayPlayPause: Button
+    private lateinit var btnVolumeDown: Button
+    private lateinit var btnMuteToggle: Button
+    private lateinit var btnVolumeUp: Button
+    private lateinit var btnQualityMenu: Button
+    private lateinit var btnChannelBrowser: Button
+    private lateinit var btnHideControls: Button
+    private lateinit var channelBrowserPanel: View
+    private lateinit var channelBrowserTitle: TextView
+    private lateinit var btnBrowserFilter: Button
+    private lateinit var channelBrowserEmptyText: TextView
+    private lateinit var channelBrowserRecyclerView: RecyclerView
+    private lateinit var channelBrowserAdapter: PlayerChannelAdapter
+    private lateinit var audioManager: AudioManager
+    private var fullCatalogue: List<Channel> = emptyList()
+    private var currentChannelGroup: String = ""
+    private var browserFilterByGroup = false
+    private var isQualityDialogShowing = false
+
     private var currentIndex = 0
     private var channelUrls: List<String> = emptyList()
     private var channelNames: List<String> = emptyList()
@@ -78,6 +113,15 @@ class PlayerActivity : AppCompatActivity(), PlayerManager.PlayerListener {
 
     private val handler = Handler(Looper.getMainLooper())
     private val hideOverlayRunnable = Runnable { hideChannelInfo() }
+    private val hideControlsRunnable = Runnable {
+        if (!isQualityDialogShowing &&
+            channelBrowserPanel.visibility != View.VISIBLE &&
+            errorOverlay.visibility != View.VISIBLE &&
+            bufferingOverlay.visibility != View.VISIBLE
+        ) {
+            hideControlsOverlay()
+        }
+    }
 
     private val failoverTickRunnable = object : Runnable {
         override fun run() {
@@ -99,8 +143,11 @@ class PlayerActivity : AppCompatActivity(), PlayerManager.PlayerListener {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_player)
 
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         bindViews()
         setupActionButtons()
+        setupPlayerControlsOverlay()
+        setupChannelBrowser()
 
         // Extract channel data from intent
         val streamUrl = intent.getStringExtra(EXTRA_STREAM_URL) ?: run {
@@ -110,6 +157,7 @@ class PlayerActivity : AppCompatActivity(), PlayerManager.PlayerListener {
         }
         val channelName = intent.getStringExtra(EXTRA_CHANNEL_NAME) ?: "Unknown"
         val channelGroup = intent.getStringExtra(EXTRA_CHANNEL_GROUP) ?: ""
+        currentChannelGroup = channelGroup
         currentIndex = intent.getIntExtra(EXTRA_CHANNEL_INDEX, 0)
         val urlsExtra = intent.getStringArrayListExtra(EXTRA_CHANNEL_URLS)
         val namesExtra = intent.getStringArrayListExtra(EXTRA_CHANNEL_NAMES)
@@ -167,6 +215,27 @@ class PlayerActivity : AppCompatActivity(), PlayerManager.PlayerListener {
         btnRetry = findViewById(R.id.btnRetry)
         btnNextChannel = findViewById(R.id.btnNextChannel)
         btnBack = findViewById(R.id.btnBack)
+
+        playerControlsOverlay = findViewById(R.id.playerControlsOverlay)
+        overlayChannelTitle = findViewById(R.id.overlayChannelTitle)
+        overlayLiveBadge = findViewById(R.id.overlayLiveBadge)
+        overlayTimeText = findViewById(R.id.overlayTimeText)
+        overlaySeekRow = findViewById(R.id.overlaySeekRow)
+        playerSeekBar = findViewById(R.id.playerSeekBar)
+        btnGoLive = findViewById(R.id.btnGoLive)
+        btnOverlayPlayPause = findViewById(R.id.btnOverlayPlayPause)
+        btnVolumeDown = findViewById(R.id.btnVolumeDown)
+        btnMuteToggle = findViewById(R.id.btnMuteToggle)
+        btnVolumeUp = findViewById(R.id.btnVolumeUp)
+        btnQualityMenu = findViewById(R.id.btnQualityMenu)
+        btnChannelBrowser = findViewById(R.id.btnChannelBrowser)
+        btnHideControls = findViewById(R.id.btnHideControls)
+
+        channelBrowserPanel = findViewById(R.id.channelBrowserPanel)
+        channelBrowserTitle = findViewById(R.id.channelBrowserTitle)
+        btnBrowserFilter = findViewById(R.id.btnBrowserFilter)
+        channelBrowserEmptyText = findViewById(R.id.channelBrowserEmptyText)
+        channelBrowserRecyclerView = findViewById(R.id.channelBrowserRecyclerView)
     }
 
     private fun setupActionButtons() {
@@ -187,6 +256,247 @@ class PlayerActivity : AppCompatActivity(), PlayerManager.PlayerListener {
             cancelFailoverCountdown()
             finish()
         }
+    }
+
+    private fun setupPlayerControlsOverlay() {
+        btnOverlayPlayPause.setOnClickListener {
+            playerManager.togglePlayPause()
+            updateControlsOverlayState()
+            scheduleControlsAutoHide()
+        }
+        findViewById<View>(R.id.btnOverlayPrevChannel).setOnClickListener {
+            switchToPreviousChannel()
+            scheduleControlsAutoHide()
+        }
+        findViewById<View>(R.id.btnOverlayNextChannel).setOnClickListener {
+            switchToNextChannel()
+            scheduleControlsAutoHide()
+        }
+        btnVolumeDown.setOnClickListener {
+            audioManager.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                AudioManager.ADJUST_LOWER,
+                AudioManager.FLAG_SHOW_UI
+            )
+            updateVolumeButtonLabels()
+            scheduleControlsAutoHide()
+        }
+        btnVolumeUp.setOnClickListener {
+            audioManager.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                AudioManager.ADJUST_RAISE,
+                AudioManager.FLAG_SHOW_UI
+            )
+            updateVolumeButtonLabels()
+            scheduleControlsAutoHide()
+        }
+        btnMuteToggle.setOnClickListener {
+            val isMuted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC)
+            audioManager.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                if (isMuted) AudioManager.ADJUST_UNMUTE else AudioManager.ADJUST_MUTE,
+                AudioManager.FLAG_SHOW_UI
+            )
+            updateVolumeButtonLabels()
+            scheduleControlsAutoHide()
+        }
+        btnQualityMenu.setOnClickListener {
+            showQualityMenu()
+        }
+        btnChannelBrowser.setOnClickListener {
+            openChannelBrowser()
+        }
+        btnHideControls.setOnClickListener {
+            hideControlsOverlay()
+        }
+        btnGoLive.setOnClickListener {
+            playerManager.seekToLiveEdge()
+            updateControlsOverlayState()
+            scheduleControlsAutoHide()
+        }
+        playerSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    val timeline = playerManager.getPlaybackTimelineState()
+                    if (timeline.isSeekable && timeline.durationMs > 0) {
+                        val targetMs = (timeline.durationMs * progress) / 1000L
+                        playerManager.seekToPosition(targetMs)
+                    }
+                    scheduleControlsAutoHide()
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                handler.removeCallbacks(hideControlsRunnable)
+            }
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                scheduleControlsAutoHide()
+            }
+        })
+    }
+
+    private fun setupChannelBrowser() {
+        channelBrowserAdapter = PlayerChannelAdapter { selected ->
+            val idx = channelUrls.indexOf(selected.streamUrl)
+            if (idx != -1) {
+                currentIndex = idx
+            }
+            currentChannelGroup = selected.group
+            channelNameText.text = selected.name
+            channelGroupText.text = selected.group
+            closeChannelBrowser()
+            hideControlsOverlay()
+            failedChannelIndices.clear()
+            consecutiveFailures = 0
+            playerManager.play(selected.streamUrl)
+            showChannelInfo()
+        }
+        channelBrowserRecyclerView.layoutManager = LinearLayoutManager(this)
+        channelBrowserRecyclerView.adapter = channelBrowserAdapter
+
+        btnBrowserFilter.setOnClickListener {
+            browserFilterByGroup = !browserFilterByGroup
+            refreshChannelBrowserList()
+        }
+    }
+
+    private fun refreshChannelBrowserList() {
+        if (fullCatalogue.isEmpty()) {
+            val repo = PlaylistRepository(this)
+            repo.loadFromCache()
+            fullCatalogue = if (repo.channels.isNotEmpty()) {
+                repo.channels
+            } else {
+                channelUrls.mapIndexed { index, url ->
+                    Channel(
+                        id = url,
+                        name = channelNames.getOrElse(index) { "Channel ${index + 1}" },
+                        logoUrl = "",
+                        streamUrl = url,
+                        group = currentChannelGroup
+                    )
+                }
+            }
+        }
+
+        val canFilterGroup = currentChannelGroup.isNotBlank()
+        val useGroupFilter = browserFilterByGroup && canFilterGroup
+        btnBrowserFilter.text = if (useGroupFilter) currentChannelGroup else "All"
+        btnBrowserFilter.visibility = if (canFilterGroup) View.VISIBLE else View.GONE
+
+        val filtered = if (useGroupFilter) {
+            fullCatalogue.filter { it.group.equals(currentChannelGroup, ignoreCase = true) }
+        } else {
+            fullCatalogue
+        }
+
+        val activeUrl = channelUrls.getOrElse(currentIndex) { "" }
+        channelBrowserAdapter.submitList(filtered, activeUrl)
+        channelBrowserEmptyText.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
+
+        val activeIdx = channelBrowserAdapter.indexOfActive()
+        if (activeIdx >= 0) {
+            channelBrowserRecyclerView.scrollToPosition(activeIdx)
+        }
+    }
+
+    private fun openChannelBrowser() {
+        handler.removeCallbacks(hideControlsRunnable)
+        refreshChannelBrowserList()
+        channelBrowserPanel.visibility = View.VISIBLE
+        channelBrowserRecyclerView.post {
+            channelBrowserRecyclerView.requestFocus()
+        }
+    }
+
+    private fun closeChannelBrowser() {
+        channelBrowserPanel.visibility = View.GONE
+        if (playerControlsOverlay.visibility == View.VISIBLE) {
+            btnChannelBrowser.requestFocus()
+            scheduleControlsAutoHide()
+        }
+    }
+
+    private fun showControlsOverlay() {
+        updateControlsOverlayState()
+        playerControlsOverlay.visibility = View.VISIBLE
+        btnOverlayPlayPause.requestFocus()
+        scheduleControlsAutoHide()
+    }
+
+    private fun hideControlsOverlay() {
+        handler.removeCallbacks(hideControlsRunnable)
+        playerControlsOverlay.visibility = View.GONE
+    }
+
+    private fun scheduleControlsAutoHide() {
+        handler.removeCallbacks(hideControlsRunnable)
+        handler.postDelayed(hideControlsRunnable, OVERLAY_HIDE_DELAY_MS)
+    }
+
+    private fun updateControlsOverlayState() {
+        overlayChannelTitle.text = channelNames.getOrElse(currentIndex) { "Live TV" }
+        btnOverlayPlayPause.text = if (playerView.player?.isPlaying == true) "Pause" else "Play"
+        updateVolumeButtonLabels()
+
+        val qualities = playerManager.getAvailableVideoQualities()
+        val selectedQuality = qualities.firstOrNull { it.isSelected }?.label ?: "Auto"
+        btnQualityMenu.text = "Quality: $selectedQuality"
+
+        val timeline = playerManager.getPlaybackTimelineState()
+        if (timeline.isSeekable && timeline.durationMs > 0L) {
+            overlaySeekRow.visibility = View.VISIBLE
+            playerSeekBar.max = 1000
+            playerSeekBar.progress = ((timeline.currentPositionMs * 1000L) / timeline.durationMs)
+                .toInt().coerceIn(0, 1000)
+            btnGoLive.visibility = if (timeline.isBehindLiveEdge) View.VISIBLE else View.GONE
+            overlayLiveBadge.visibility = if (timeline.isLive && !timeline.isBehindLiveEdge) View.VISIBLE else View.GONE
+        } else {
+            overlaySeekRow.visibility = View.GONE
+            btnGoLive.visibility = View.GONE
+            overlayLiveBadge.visibility = View.VISIBLE
+        }
+    }
+
+    private fun updateVolumeButtonLabels() {
+        val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val isMuted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC) || current == 0
+        val pct = (current * 100) / max
+        btnMuteToggle.text = if (isMuted) "Unmute (0%)" else "Mute ($pct%)"
+    }
+
+    private fun showQualityMenu() {
+        val qualities = playerManager.getAvailableVideoQualities()
+        if (qualities.size <= 1) {
+            isQualityDialogShowing = true
+            AlertDialog.Builder(this)
+                .setTitle("Video Quality")
+                .setMessage("Manual quality selection is unavailable for this single-rendition stream.")
+                .setPositiveButton("OK", null)
+                .setOnDismissListener {
+                    isQualityDialogShowing = false
+                    scheduleControlsAutoHide()
+                }
+                .show()
+            return
+        }
+
+        val labels = qualities.map { it.label }.toTypedArray()
+        val checkedIndex = qualities.indexOfFirst { it.isSelected }.coerceAtLeast(0)
+        isQualityDialogShowing = true
+        AlertDialog.Builder(this)
+            .setTitle("Video Quality")
+            .setSingleChoiceItems(labels, checkedIndex) { dialog, which ->
+                playerManager.selectVideoQuality(qualities[which])
+                updateControlsOverlayState()
+                dialog.dismiss()
+            }
+            .setNegativeButton("Cancel", null)
+            .setOnDismissListener {
+                isQualityDialogShowing = false
+                scheduleControlsAutoHide()
+            }
+            .show()
     }
 
     // --- TV D-pad Controls ---
@@ -231,10 +541,28 @@ class PlayerActivity : AppCompatActivity(), PlayerManager.PlayerListener {
             return super.onKeyDown(keyCode, event)
         }
 
+        if (channelBrowserPanel.visibility == View.VISIBLE) {
+            if (keyCode == KeyEvent.KEYCODE_BACK) {
+                closeChannelBrowser()
+                return true
+            }
+            return super.onKeyDown(keyCode, event)
+        }
+
+        if (playerControlsOverlay.visibility == View.VISIBLE) {
+            if (keyCode == KeyEvent.KEYCODE_BACK) {
+                hideControlsOverlay()
+                return true
+            }
+            scheduleControlsAutoHide()
+            return super.onKeyDown(keyCode, event)
+        }
+
         return when (keyCode) {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_BUTTON_A,
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                 playerManager.togglePlayPause()
+                showControlsOverlay()
                 true
             }
             KeyEvent.KEYCODE_MEDIA_PLAY -> {

@@ -8,6 +8,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -566,5 +567,119 @@ class PlayerManager(private val context: Context? = null) {
             else ->
                 Pair("Playback Error", error.message?.take(80) ?: "An unexpected playback error occurred.")
         }
+    }
+
+    data class VideoQualityOption(
+        val label: String,
+        val height: Int,
+        val bitrate: Int,
+        val groupIndex: Int,
+        val trackIndex: Int,
+        val isSelected: Boolean
+    )
+
+    data class PlaybackTimelineState(
+        val isLive: Boolean,
+        val isSeekable: Boolean,
+        val currentPositionMs: Long,
+        val durationMs: Long,
+        val isBehindLiveEdge: Boolean
+    )
+
+    fun getAvailableVideoQualities(): List<VideoQualityOption> {
+        val exoPlayer = player ?: return emptyList()
+        val hasManualOverride = exoPlayer.trackSelectionParameters.overrides.values
+            .any { it.type == C.TRACK_TYPE_VIDEO }
+
+        val options = mutableListOf(
+            VideoQualityOption(
+                label = "Auto",
+                height = 0,
+                bitrate = 0,
+                groupIndex = -1,
+                trackIndex = -1,
+                isSelected = !hasManualOverride
+            )
+        )
+
+        val seenLabels = HashSet<String>()
+        val groups = exoPlayer.currentTracks.groups
+        for (gIndex in groups.indices) {
+            val group = groups[gIndex]
+            if (group.type != C.TRACK_TYPE_VIDEO) continue
+            for (tIndex in 0 until group.length) {
+                if (!group.isTrackSupported(tIndex)) continue
+                val format = group.getTrackFormat(tIndex)
+                val height = format.height
+                val bitrate = format.bitrate
+                val label = when {
+                    height > 0 && bitrate > 0 -> "${height}p (${bitrate / 1000} kbps)"
+                    height > 0 -> "${height}p"
+                    bitrate > 0 -> "${bitrate / 1000} kbps"
+                    else -> continue
+                }
+                if (seenLabels.add(label)) {
+                    options.add(
+                        VideoQualityOption(
+                            label = label,
+                            height = height,
+                            bitrate = bitrate,
+                            groupIndex = gIndex,
+                            trackIndex = tIndex,
+                            isSelected = hasManualOverride && group.isTrackSelected(tIndex)
+                        )
+                    )
+                }
+            }
+        }
+        return options
+    }
+
+    fun selectVideoQuality(option: VideoQualityOption) {
+        val exoPlayer = player ?: return
+        val builder = exoPlayer.trackSelectionParameters.buildUpon()
+        if (option.groupIndex < 0) {
+            builder.clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+        } else {
+            val group = exoPlayer.currentTracks.groups.getOrNull(option.groupIndex) ?: return
+            builder.setOverrideForType(
+                TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex)
+            )
+        }
+        exoPlayer.trackSelectionParameters = builder.build()
+    }
+
+    fun getPlaybackTimelineState(): PlaybackTimelineState {
+        val exoPlayer = player ?: return PlaybackTimelineState(
+            isLive = true,
+            isSeekable = false,
+            currentPositionMs = 0L,
+            durationMs = 0L,
+            isBehindLiveEdge = false
+        )
+        val isLive = exoPlayer.isCurrentMediaItemLive
+        val isSeekable = exoPlayer.isCurrentMediaItemSeekable
+        val duration = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
+        val position = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val behindLive = isLive && isSeekable && duration > 0L && (duration - position) > 15_000L
+        return PlaybackTimelineState(
+            isLive = isLive,
+            isSeekable = isSeekable,
+            currentPositionMs = position,
+            durationMs = duration,
+            isBehindLiveEdge = behindLive
+        )
+    }
+
+    fun seekToPosition(positionMs: Long) {
+        val exoPlayer = player ?: return
+        if (exoPlayer.isCurrentMediaItemSeekable) {
+            exoPlayer.seekTo(positionMs.coerceAtLeast(0L))
+        }
+    }
+
+    fun seekToLiveEdge() {
+        val exoPlayer = player ?: return
+        exoPlayer.seekToDefaultPosition()
     }
 }

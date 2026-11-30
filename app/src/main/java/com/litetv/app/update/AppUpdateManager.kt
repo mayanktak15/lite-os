@@ -10,7 +10,10 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import com.litetv.app.BuildConfig
 import com.litetv.app.sdui.AppUpdateConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -18,6 +21,28 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+
+/**
+ * Download and verification phase for an APK update.
+ */
+enum class DownloadPhase {
+    DOWNLOADING,
+    VERIFYING,
+    READY_TO_INSTALL
+}
+
+/**
+ * Progress snapshot for an in-flight APK update.
+ * [totalBytes] <= 0 indicates unknown content length (indeterminate).
+ */
+data class DownloadProgress(
+    val phase: DownloadPhase,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = -1L
+) {
+    val percent: Int?
+        get() = if (totalBytes > 0) ((downloadedBytes * 100) / totalBytes).toInt().coerceIn(0, 100) else null
+}
 
 /**
  * Status of an application version check.
@@ -109,7 +134,8 @@ class AppUpdateManager(private val context: Context) {
     suspend fun downloadAndInstallApk(
         activity: Activity,
         config: AppUpdateConfig,
-        onProgress: (Int) -> Unit = {}
+        onProgress: (Int) -> Unit = {},
+        onProgressUpdate: (DownloadProgress) -> Unit = {}
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val downloadUrl = config.apkDownloadUrl
         if (downloadUrl.isNullOrEmpty() || !downloadUrl.startsWith("https://")) {
@@ -157,25 +183,43 @@ class AppUpdateManager(private val context: Context) {
             }
 
             var downloadedBytes = 0L
+            var lastReportedBytes = -1L
             val inputStream: InputStream = connection.inputStream
             val outputStream = FileOutputStream(apkFile)
             val digest = MessageDigest.getInstance("SHA-256")
             val buffer = ByteArray(BUFFER_SIZE)
 
+            withContext(Dispatchers.Main) {
+                onProgressUpdate(DownloadProgress(DownloadPhase.DOWNLOADING, 0L, contentLength))
+            }
+
             outputStream.use { out ->
                 while (true) {
+                    currentCoroutineContext().ensureActive()
                     val bytesRead = inputStream.read(buffer)
                     if (bytesRead == -1) break
                     out.write(buffer, 0, bytesRead)
                     digest.update(buffer, 0, bytesRead)
                     downloadedBytes += bytesRead
 
-                    if (contentLength > 0) {
-                        val progress = ((downloadedBytes * 100) / contentLength).toInt()
-                        withContext(Dispatchers.Main) { onProgress(progress) }
+                    if (downloadedBytes > MAX_APK_SIZE) {
+                        throw SecurityException("APK size exceeds maximum allowable limit")
+                    }
+
+                    if (lastReportedBytes < 0 || downloadedBytes - lastReportedBytes >= 65536) {
+                        lastReportedBytes = downloadedBytes
+                        val snapshot = DownloadProgress(DownloadPhase.DOWNLOADING, downloadedBytes, contentLength)
+                        withContext(Dispatchers.Main) {
+                            snapshot.percent?.let(onProgress)
+                            onProgressUpdate(snapshot)
+                        }
                     }
                 }
                 out.flush()
+            }
+
+            withContext(Dispatchers.Main) {
+                onProgressUpdate(DownloadProgress(DownloadPhase.VERIFYING, downloadedBytes, contentLength))
             }
 
             // Cryptographic checksum verification
@@ -191,8 +235,8 @@ class AppUpdateManager(private val context: Context) {
                 Log.i(TAG, "Cryptographic verification successful: SHA-256 match ($computedHash)")
             }
 
-            // Launch standard Android PackageInstaller using FileProvider
             withContext(Dispatchers.Main) {
+                onProgressUpdate(DownloadProgress(DownloadPhase.READY_TO_INSTALL, downloadedBytes, contentLength))
                 val apkUri = FileProvider.getUriForFile(
                     activity,
                     "${activity.packageName}.fileprovider",
@@ -208,6 +252,9 @@ class AppUpdateManager(private val context: Context) {
 
             Result.success(Unit)
 
+        } catch (e: CancellationException) {
+            if (apkFile.exists()) apkFile.delete()
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "APK download or install failed", e)
             if (apkFile.exists()) apkFile.delete()

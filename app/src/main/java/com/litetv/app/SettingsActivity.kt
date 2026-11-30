@@ -11,6 +11,9 @@ import com.litetv.app.iptv.PlaylistRepository
 import com.litetv.app.sdui.SduiConfigRepository
 import com.litetv.app.update.AppUpdateManager
 import com.litetv.app.update.AppUpdateStatus
+import com.litetv.app.update.DownloadPhase
+import com.litetv.app.update.DownloadProgress
+import android.widget.ProgressBar
 import kotlinx.coroutines.*
 import java.text.SimpleDateFormat
 import java.util.*
@@ -55,6 +58,12 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var sourceProgressContainer: View
     private lateinit var sourceProgressText: TextView
     private lateinit var sourceFeedbackText: TextView
+    private lateinit var updateProgressContainer: View
+    private lateinit var updateProgressBar: ProgressBar
+    private lateinit var updateProgressText: TextView
+    private lateinit var cancelUpdateButton: View
+    private lateinit var checkUpdatesButton: View
+    private var updateDownloadJob: Job? = null
     private var isSourceOperationInFlight = false
     private var initialFocusApplied = false
 
@@ -78,6 +87,11 @@ class SettingsActivity : AppCompatActivity() {
         sourceProgressContainer = findViewById(R.id.sourceProgressContainer)
         sourceProgressText = findViewById(R.id.sourceProgressText)
         sourceFeedbackText = findViewById(R.id.sourceFeedbackText)
+        updateProgressContainer = findViewById(R.id.updateProgressContainer)
+        updateProgressBar = findViewById(R.id.updateProgressBar)
+        updateProgressText = findViewById(R.id.updateProgressText)
+        cancelUpdateButton = findViewById(R.id.cancelUpdateButton)
+        checkUpdatesButton = findViewById(R.id.checkUpdatesButton)
 
         setupSourceButtons()
         setupRefreshButton()
@@ -207,10 +221,13 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun setupAppUpdateSection() {
         appVersionText.text = "Installed: v${updateManager.currentVersionName} (Build ${updateManager.currentVersionCode})"
-        updateStatusText.text = "Status: Up to date"
+        updateStatusText.text = "Status: Ready"
 
-        findViewById<View>(R.id.checkUpdatesButton)?.setOnClickListener {
+        checkUpdatesButton.setOnClickListener {
             checkForAppUpdates()
+        }
+        cancelUpdateButton.setOnClickListener {
+            updateDownloadJob?.cancel()
         }
     }
 
@@ -295,46 +312,118 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun checkForAppUpdates() {
+        if (updateDownloadJob?.isActive == true) return
         scope.launch {
-            Toast.makeText(this@SettingsActivity, "Checking for updates…", Toast.LENGTH_SHORT).show()
+            checkUpdatesButton.isEnabled = false
+            updateStatusText.text = "Status: Checking for updates…"
             val config = withContext(Dispatchers.IO) {
-                configRepository.fetchRemoteConfig() ?: configRepository.getCachedOrDefault()
+                configRepository.fetchRemoteConfig(force = true)
+            }
+            if (config == null) {
+                updateStatusText.text = "Status: Update check failed — press Check for Application Updates to retry"
+                checkUpdatesButton.isEnabled = true
+                return@launch
             }
 
-            val status = updateManager.checkUpdate(config.appUpdate)
-            when (status) {
+            when (val status = updateManager.checkUpdate(config.appUpdate)) {
                 is AppUpdateStatus.UpdateAvailable -> {
+                    val mandatoryNote = if (status.isMandatory) {
+                        "\n\nThis update is required to continue using all features."
+                    } else {
+                        ""
+                    }
                     updateStatusText.text = "Status: New version available (v${status.config.latestVersionName})"
+                    checkUpdatesButton.isEnabled = true
                     AlertDialog.Builder(this@SettingsActivity)
-                        .setTitle("Update Available")
-                        .setMessage("Lite TV v${status.config.latestVersionName} is available.\n\n${status.config.releaseNotes}")
-                        .setPositiveButton("Update Now") { _, _ ->
+                        .setTitle(if (status.isMandatory) "Required Update Available" else "Update Available")
+                        .setMessage(
+                            "Installed: v${status.currentVersionName} (Build ${status.currentVersionCode})\n" +
+                            "Available: v${status.config.latestVersionName} (Build ${status.config.latestVersionCode})\n\n" +
+                            "${status.config.releaseNotes}$mandatoryNote"
+                        )
+                        .setPositiveButton("Download and Install") { _, _ ->
                             if (!status.config.apkDownloadUrl.isNullOrEmpty()) {
-                                scope.launch {
-                                    Toast.makeText(this@SettingsActivity, "Downloading update…", Toast.LENGTH_SHORT).show()
-                                    val dlResult = updateManager.downloadAndInstallApk(this@SettingsActivity, status.config)
-                                    if (dlResult.isFailure) {
-                                        Toast.makeText(this@SettingsActivity, "Download failed, opening browser…", Toast.LENGTH_SHORT).show()
-                                        updateManager.openUpdateChannel(this@SettingsActivity, status.config.updateUrl)
-                                    }
-                                }
+                                startApkDownload(status.config)
                             } else {
                                 updateManager.openUpdateChannel(this@SettingsActivity, status.config.updateUrl)
                             }
                         }
-                        .setNegativeButton("Cancel", null)
+                        .setNegativeButton(if (status.isMandatory) "Exit App" else "Later") { _, _ ->
+                            if (status.isMandatory) {
+                                finishAffinity()
+                            }
+                        }
+                        .setCancelable(!status.isMandatory)
                         .show()
                 }
                 is AppUpdateStatus.UpToDate -> {
-                    updateStatusText.text = "Status: Up to date"
-                    Toast.makeText(this@SettingsActivity, "Lite TV is up to date!", Toast.LENGTH_SHORT).show()
+                    updateStatusText.text = "Status: Up to date (v${updateManager.currentVersionName})"
+                    checkUpdatesButton.isEnabled = true
                 }
                 is AppUpdateStatus.Error -> {
-                    updateStatusText.text = "Status: Check failed"
-                    Toast.makeText(this@SettingsActivity, "Update check failed: ${status.message}", Toast.LENGTH_SHORT).show()
+                    updateStatusText.text = "Status: Check failed (${status.message}) — press Check to retry"
+                    checkUpdatesButton.isEnabled = true
                 }
             }
             updateStatusDisplay()
+        }
+    }
+
+    private fun startApkDownload(config: com.litetv.app.sdui.AppUpdateConfig) {
+        if (updateDownloadJob?.isActive == true) return
+        checkUpdatesButton.isEnabled = false
+        updateProgressContainer.visibility = View.VISIBLE
+        updateProgressBar.isIndeterminate = true
+        updateProgressText.text = "Downloading…"
+
+        updateDownloadJob = scope.launch {
+            try {
+                val dlResult = updateManager.downloadAndInstallApk(
+                    activity = this@SettingsActivity,
+                    config = config,
+                    onProgressUpdate = { progress -> renderDownloadProgress(progress) }
+                )
+                if (dlResult.isSuccess) {
+                    updateStatusText.text = "Status: Ready to install — follow system installer prompt"
+                } else {
+                    val msg = dlResult.exceptionOrNull()?.message ?: "Download failed"
+                    updateStatusText.text = "Status: Update failed ($msg) — press Check for Application Updates to retry"
+                }
+            } catch (_: CancellationException) {
+                updateStatusText.text = "Status: Update cancelled — press Check for Application Updates to retry"
+            } finally {
+                updateProgressContainer.visibility = View.GONE
+                checkUpdatesButton.isEnabled = true
+                updateDownloadJob = null
+            }
+        }
+    }
+
+    private fun renderDownloadProgress(progress: DownloadProgress) {
+        when (progress.phase) {
+            DownloadPhase.DOWNLOADING -> {
+                val pct = progress.percent
+                if (pct != null) {
+                    updateProgressBar.isIndeterminate = false
+                    updateProgressBar.progress = pct
+                    val dlMb = String.format(Locale.US, "%.1f", progress.downloadedBytes / (1024f * 1024f))
+                    val totalMb = String.format(Locale.US, "%.1f", progress.totalBytes / (1024f * 1024f))
+                    updateProgressText.text = "Downloading: $pct% ($dlMb / $totalMb MB)"
+                } else {
+                    updateProgressBar.isIndeterminate = true
+                    val dlMb = String.format(Locale.US, "%.1f", progress.downloadedBytes / (1024f * 1024f))
+                    updateProgressText.text = "Downloading: $dlMb MB (size unknown)"
+                }
+            }
+            DownloadPhase.VERIFYING -> {
+                updateProgressBar.isIndeterminate = true
+                updateProgressText.text = "Verifying APK integrity…"
+            }
+            DownloadPhase.READY_TO_INSTALL -> {
+                updateProgressBar.isIndeterminate = false
+                updateProgressBar.progress = 100
+                updateProgressText.text = "Ready to install"
+            }
         }
     }
 
