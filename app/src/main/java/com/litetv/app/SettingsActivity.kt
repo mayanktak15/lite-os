@@ -73,8 +73,14 @@ class SettingsActivity : AppCompatActivity() {
 
         setupSourceButtons()
         setupRefreshButton()
+        setupSduiConfigSection()
         setupAppUpdateSection()
         updateStatusDisplay()
+
+        // Focus first setting item on launch for immediate TV remote usability
+        findViewById<View>(R.id.sourceIptvOrgIndia)?.post {
+            findViewById<View>(R.id.sourceIptvOrgIndia)?.requestFocus()
+        }
     }
 
     private fun setupSourceButtons() {
@@ -96,8 +102,8 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
 
-        // Custom URL source
-        findViewById<View>(R.id.sourceCustom)?.setOnClickListener {
+        // Custom URL source apply button
+        val applyCustomUrl = {
             val url = customUrlInput.text.toString().trim()
             if (url.isNotEmpty() && (url.startsWith("https://") || url.startsWith("http://"))) {
                 selectSource(url, "Custom")
@@ -105,11 +111,43 @@ class SettingsActivity : AppCompatActivity() {
                 Toast.makeText(this, "Enter a valid HTTP(S) URL", Toast.LENGTH_SHORT).show()
             }
         }
+        findViewById<View>(R.id.btnApplyCustomUrl)?.setOnClickListener {
+            applyCustomUrl()
+        }
+        customUrlInput.setOnEditorActionListener { _, _, _ ->
+            applyCustomUrl()
+            true
+        }
     }
 
     private fun setupRefreshButton() {
         findViewById<View>(R.id.refreshButton)?.setOnClickListener {
             refreshPlaylist()
+        }
+    }
+
+    private fun setupSduiConfigSection() {
+        findViewById<View>(R.id.refreshConfigButton)?.setOnClickListener {
+            syncRemoteSduiConfig()
+        }
+    }
+
+    private fun syncRemoteSduiConfig() {
+        scope.launch {
+            Toast.makeText(this@SettingsActivity, "Fetching latest SDUI config from GitHub…", Toast.LENGTH_SHORT).show()
+            val newConfig = withContext(Dispatchers.IO) {
+                configRepository.fetchRemoteConfig(force = true)
+            }
+            if (newConfig != null) {
+                Toast.makeText(
+                    this@SettingsActivity,
+                    "SDUI config updated (v${newConfig.schemaVersion}, ${newConfig.sections.size} sections)",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else {
+                Toast.makeText(this@SettingsActivity, "SDUI config check completed: ${configRepository.lastSyncStatus}", Toast.LENGTH_SHORT).show()
+            }
+            updateStatusDisplay()
         }
     }
 

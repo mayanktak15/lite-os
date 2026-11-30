@@ -246,10 +246,13 @@ The application will launch in landscape mode with touch and virtual navigation 
 
 | Key | Action on Home Screen | Action in Video Player |
 |---|---|---|
-| **D-Pad Up** | Move focus up | Show channel info banner |
-| **D-Pad Down** | Move focus down | Hide channel info banner |
+| **D-Pad Up** | Move focus up | Switch to **Previous Channel** (Tab-like cycle) |
+| **D-Pad Down** | Move focus down | Switch to **Next Channel** (Tab-like cycle) |
 | **D-Pad Left** | Move focus left | Switch to **Previous Channel** |
 | **D-Pad Right** | Move focus right | Switch to **Next Channel** |
+| **Channel Up / Page Down** | - | Switch to **Next Channel** |
+| **Channel Down / Page Up** | - | Switch to **Previous Channel** |
+| **Info / Menu** | - | Toggle channel info banner |
 | **OK / Enter / Button A** | Select channel / open card | Toggle **Play / Pause** |
 | **Media Play / Pause** | - | Toggle **Play / Pause** |
 | **Media Next** | - | Switch to **Next Channel** |

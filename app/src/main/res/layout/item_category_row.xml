@@ -22,6 +22,7 @@
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:clipToPadding="false"
+        android:descendantFocusability="afterDescendants"
         android:focusable="false" />
 
 </LinearLayout>

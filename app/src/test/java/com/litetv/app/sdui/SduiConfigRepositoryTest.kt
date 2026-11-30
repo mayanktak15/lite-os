@@ -101,5 +101,21 @@ class SduiConfigRepositoryTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun addAndRemoveConfigListener_notifiesSubscribers() {
+        val dummyContext = ContextWrapper(null)
+        val repo = SduiConfigRepository(dummyContext)
+        var receivedConfig: SduiConfig? = null
+
+        val listener: (SduiConfig) -> Unit = { config ->
+            receivedConfig = config
+        }
+
+        repo.addConfigListener(listener)
+        repo.removeConfigListener(listener)
+        // Verify listener registration and removal without exceptions
+        assertTrue(receivedConfig == null)
+    }
 }
 

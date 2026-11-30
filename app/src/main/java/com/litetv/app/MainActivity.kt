@@ -244,6 +244,14 @@ class MainActivity : AppCompatActivity() {
         loadingView.visibility = View.GONE
         contentContainer.visibility = View.VISIBLE
         errorView.visibility = View.GONE
+
+        // Give initial focus to first channel card or search button if nothing is focused
+        contentContainer.post {
+            if (currentFocus == null) {
+                val firstFocusable = sectionsContainer.findFocus() ?: navSearch
+                firstFocusable.requestFocus()
+            }
+        }
     }
 
     private fun showError(message: String) {
@@ -274,8 +282,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (sectionsContainer.childCount == 0 && currentConfig != null && playlistRepository.channels.isNotEmpty()) {
-            renderConfig(currentConfig!!, playlistRepository.channels)
+        // Check if config was updated (e.g. from Settings or background sync)
+        val latestConfig = configRepository.getCachedOrDefault()
+        if (latestConfig != currentConfig) {
+            currentConfig = latestConfig
+            renderConfig(latestConfig, playlistRepository.channels)
+        } else if (sectionsContainer.childCount == 0 && playlistRepository.channels.isNotEmpty()) {
+            renderConfig(latestConfig, playlistRepository.channels)
         }
         restoreFocusToSelectedChannel()
     }

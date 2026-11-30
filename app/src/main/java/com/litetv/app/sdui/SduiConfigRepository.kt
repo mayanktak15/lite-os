@@ -98,10 +98,38 @@ class SduiConfigRepository(
     }
 
     /**
-     * Fetch remote config conditionally, validate, and cache if valid.
+     * Listeners notified when a new valid SDUI config is fetched and cached.
+     */
+    private val configListeners = mutableListOf<(SduiConfig) -> Unit>()
+
+    fun addConfigListener(listener: (SduiConfig) -> Unit) {
+        synchronized(configListeners) {
+            configListeners.add(listener)
+        }
+    }
+
+    fun removeConfigListener(listener: (SduiConfig) -> Unit) {
+        synchronized(configListeners) {
+            configListeners.remove(listener)
+        }
+    }
+
+    private fun notifyConfigListeners(config: SduiConfig) {
+        val listeners = synchronized(configListeners) { configListeners.toList() }
+        for (l in listeners) {
+            try {
+                l(config)
+            } catch (e: Exception) {
+                Log.w(TAG, "Error in config listener", e)
+            }
+        }
+    }
+
+    /**
+     * Fetch remote config conditionally (or unconditionally if [force] is true), validate, and cache if valid.
      * Returns the new config, or null if fetch failed or data was unchanged (304).
      */
-    suspend fun fetchRemoteConfig(url: String = remoteConfigUrl): SduiConfig? = withContext(Dispatchers.IO) {
+    suspend fun fetchRemoteConfig(url: String = remoteConfigUrl, force: Boolean = false): SduiConfig? = withContext(Dispatchers.IO) {
         val targetUrl = url.ifBlank { remoteConfigUrl }
         if (targetUrl.isEmpty()) {
             Log.d(TAG, "No remote config URL configured")
@@ -110,9 +138,17 @@ class SduiConfigRepository(
         }
 
         try {
-            val meta = diskCache.getMetadata(CONFIG_CACHE_KEY)
+            // Append cache-busting timestamp query parameter when force is requested or for GitHub raw/pages updates
+            val fetchUrl = if (force) {
+                val sep = if (targetUrl.contains("?")) "&" else "?"
+                "$targetUrl${sep}_t=${System.currentTimeMillis()}"
+            } else {
+                targetUrl
+            }
+
+            val meta = if (force) null else diskCache.getMetadata(CONFIG_CACHE_KEY)
             val httpResult: HttpResult = HttpClient.fetchStringConditional(
-                url = targetUrl,
+                url = fetchUrl,
                 maxSize = MAX_CONFIG_SIZE,
                 ifNoneMatch = meta?.etag,
                 ifModifiedSince = meta?.lastModified
@@ -150,6 +186,7 @@ class SduiConfigRepository(
                 lastSyncStatus = "Updated (v${config.schemaVersion})"
                 lastSyncTime = System.currentTimeMillis()
                 Log.i(TAG, "Remote SDUI config fetched, validated, and cached")
+                notifyConfigListeners(config)
                 config
             } else {
                 Log.w(TAG, "Remote config failed schema validation. Retaining last known-good config.")

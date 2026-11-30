@@ -195,8 +195,11 @@ class PlayerActivity : AppCompatActivity(), PlayerManager.PlayerListener {
         // Prevent accidental double/rapid switches on held remote keys
         if (event != null && event.repeatCount > 0) {
             when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
-                KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> return true
+                KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN,
+                KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+                KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN -> return true
             }
         }
 
@@ -208,15 +211,19 @@ class PlayerActivity : AppCompatActivity(), PlayerManager.PlayerListener {
                     finish()
                     return true
                 }
-                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_UP,
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
                     switchToPreviousChannel()
                     return true
                 }
-                KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT,
+                KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_DOWN,
+                KeyEvent.KEYCODE_MEDIA_NEXT -> {
                     switchToNextChannel()
                     return true
                 }
-                KeyEvent.KEYCODE_BUTTON_A -> {
+                KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                     currentFocus?.performClick()
                     return true
                 }
@@ -238,6 +245,16 @@ class PlayerActivity : AppCompatActivity(), PlayerManager.PlayerListener {
                 playerManager.pause()
                 true
             }
+            // Vertical navigation (remote Up/Down, Channel +/-) cycles channels sequentially like Tab
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_UP -> {
+                switchToPreviousChannel()
+                true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_DOWN -> {
+                switchToNextChannel()
+                true
+            }
+            // Horizontal navigation (Left/Right) also switches channels or shows/hides info
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
                 switchToPreviousChannel()
                 true
@@ -246,12 +263,12 @@ class PlayerActivity : AppCompatActivity(), PlayerManager.PlayerListener {
                 switchToNextChannel()
                 true
             }
-            KeyEvent.KEYCODE_DPAD_UP -> {
-                showChannelInfo()
-                true
-            }
-            KeyEvent.KEYCODE_DPAD_DOWN -> {
-                hideChannelInfo()
+            KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_MENU -> {
+                if (channelInfoOverlay.visibility == View.VISIBLE) {
+                    hideChannelInfo()
+                } else {
+                    showChannelInfo()
+                }
                 true
             }
             KeyEvent.KEYCODE_BACK -> {

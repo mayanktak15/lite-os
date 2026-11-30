@@ -23,9 +23,11 @@
     </LinearLayout>
 
     <ScrollView
+        android:id="@+id/settingsScrollView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:scrollbars="none">
+        android:scrollbars="none"
+        android:fillViewport="true">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -113,7 +115,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:gravity="start|center_vertical">
+                android:gravity="start|center_vertical"
+                android:focusable="false">
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -121,19 +124,38 @@
                     android:text="@string/custom_url"
                     style="@style/TextStyle.Body" />
 
-                <EditText
-                    android:id="@+id/customUrlInput"
-                    android:layout_width="@dimen/search_bar_width"
-                    android:layout_height="@dimen/search_bar_height"
-                    android:layout_marginTop="8dp"
-                    android:hint="https://example.com/playlist.m3u"
-                    android:textColor="@color/text_primary"
-                    android:textColorHint="@color/text_tertiary"
-                    android:background="@drawable/bg_channel_card"
-                    android:padding="12dp"
-                    android:inputType="textUri"
-                    android:maxLines="1"
-                    android:textSize="@dimen/text_body" />
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginTop="8dp">
+
+                    <EditText
+                        android:id="@+id/customUrlInput"
+                        android:layout_width="0dp"
+                        android:layout_weight="1"
+                        android:layout_height="@dimen/search_bar_height"
+                        android:hint="https://example.com/playlist.m3u"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_tertiary"
+                        android:background="@drawable/bg_channel_card"
+                        android:padding="12dp"
+                        android:inputType="textUri"
+                        android:maxLines="1"
+                        android:textSize="@dimen/text_body" />
+
+                    <TextView
+                        android:id="@+id/btnApplyCustomUrl"
+                        style="@style/SettingsItemStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="@dimen/search_bar_height"
+                        android:layout_marginStart="12dp"
+                        android:gravity="center"
+                        android:text="Apply"
+                        android:textColor="@color/accent"
+                        android:textSize="@dimen/text_body" />
+                </LinearLayout>
             </LinearLayout>
 
             <!-- Divider -->
@@ -189,6 +211,17 @@
                 android:layout_marginStart="@dimen/screen_padding_horizontal"
                 android:layout_marginTop="4dp"
                 style="@style/TextStyle.Caption" />
+
+            <!-- Sync Remote SDUI Config Button -->
+            <TextView
+                android:id="@+id/refreshConfigButton"
+                style="@style/SettingsItemStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Sync Remote SDUI Config (GitHub)"
+                android:textColor="@color/accent"
+                android:textSize="@dimen/text_body" />
 
             <!-- Divider -->
             <View

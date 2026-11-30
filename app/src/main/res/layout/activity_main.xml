@@ -40,8 +40,11 @@
                 android:text="@string/search_hint"
                 android:paddingStart="16dp"
                 android:paddingEnd="16dp"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
                 android:focusable="true"
-                android:focusableInTouchMode="true"
+                android:nextFocusRight="@+id/navSettings"
+                android:background="@drawable/bg_nav_item"
                 style="@style/TextStyle.Body" />
 
             <TextView
@@ -49,10 +52,14 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/settings"
+                android:layout_marginStart="8dp"
                 android:paddingStart="16dp"
                 android:paddingEnd="16dp"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
                 android:focusable="true"
-                android:focusableInTouchMode="true"
+                android:nextFocusLeft="@+id/navSearch"
+                android:background="@drawable/bg_nav_item"
                 style="@style/TextStyle.Body" />
         </LinearLayout>
 
@@ -62,6 +69,7 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:scrollbars="none"
+            android:descendantFocusability="afterDescendants"
             android:fillViewport="true">
 
             <LinearLayout

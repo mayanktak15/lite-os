@@ -31,16 +31,23 @@ class PlayerNavigationTest {
             // Repeat debouncing rule: Ignore rapid auto-repeat on channel switches
             if (repeatCount > 0) {
                 when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
                     KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
-                    KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> return NavigationAction.NONE
+                    KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN,
+                    KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+                    KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN -> return NavigationAction.NONE
                 }
             }
 
             if (isErrorVisible) {
                 return when (keyCode) {
                     KeyEvent.KEYCODE_BACK -> NavigationAction.EXIT
-                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> NavigationAction.PREVIOUS_CHANNEL
-                    KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_NEXT -> NavigationAction.NEXT_CHANNEL
+                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_LEFT,
+                    KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_UP,
+                    KeyEvent.KEYCODE_MEDIA_PREVIOUS -> NavigationAction.PREVIOUS_CHANNEL
+                    KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT,
+                    KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_DOWN,
+                    KeyEvent.KEYCODE_MEDIA_NEXT -> NavigationAction.NEXT_CHANNEL
                     else -> NavigationAction.NONE
                 }
             }
@@ -52,11 +59,12 @@ class PlayerNavigationTest {
                 KeyEvent.KEYCODE_MEDIA_PLAY -> NavigationAction.RESUME
                 KeyEvent.KEYCODE_MEDIA_PAUSE -> NavigationAction.PAUSE
 
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_UP,
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> NavigationAction.PREVIOUS_CHANNEL
+                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_DOWN,
                 KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_NEXT -> NavigationAction.NEXT_CHANNEL
 
-                KeyEvent.KEYCODE_DPAD_UP -> NavigationAction.SHOW_INFO
-                KeyEvent.KEYCODE_DPAD_DOWN -> NavigationAction.HIDE_INFO
+                KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_MENU -> NavigationAction.SHOW_INFO
 
                 KeyEvent.KEYCODE_BACK -> NavigationAction.EXIT
 
@@ -69,9 +77,15 @@ class PlayerNavigationTest {
     fun handleKey_mapsAllMandatoryTvRemoteKeys() {
         val handler = NavigationKeyHandler()
 
-        // 1. Navigation / Channel switching
+        // 1. Navigation / Channel switching (both vertical Up/Down and horizontal Left/Right, plus Channel/Page keys)
+        assertEquals(NavigationAction.PREVIOUS_CHANNEL, handler.handleKey(KeyEvent.KEYCODE_DPAD_UP, 0, false))
+        assertEquals(NavigationAction.NEXT_CHANNEL, handler.handleKey(KeyEvent.KEYCODE_DPAD_DOWN, 0, false))
         assertEquals(NavigationAction.PREVIOUS_CHANNEL, handler.handleKey(KeyEvent.KEYCODE_DPAD_LEFT, 0, false))
         assertEquals(NavigationAction.NEXT_CHANNEL, handler.handleKey(KeyEvent.KEYCODE_DPAD_RIGHT, 0, false))
+        assertEquals(NavigationAction.PREVIOUS_CHANNEL, handler.handleKey(KeyEvent.KEYCODE_CHANNEL_DOWN, 0, false))
+        assertEquals(NavigationAction.NEXT_CHANNEL, handler.handleKey(KeyEvent.KEYCODE_CHANNEL_UP, 0, false))
+        assertEquals(NavigationAction.PREVIOUS_CHANNEL, handler.handleKey(KeyEvent.KEYCODE_PAGE_UP, 0, false))
+        assertEquals(NavigationAction.NEXT_CHANNEL, handler.handleKey(KeyEvent.KEYCODE_PAGE_DOWN, 0, false))
         assertEquals(NavigationAction.PREVIOUS_CHANNEL, handler.handleKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS, 0, false))
         assertEquals(NavigationAction.NEXT_CHANNEL, handler.handleKey(KeyEvent.KEYCODE_MEDIA_NEXT, 0, false))
 
@@ -83,9 +97,9 @@ class PlayerNavigationTest {
         assertEquals(NavigationAction.RESUME, handler.handleKey(KeyEvent.KEYCODE_MEDIA_PLAY, 0, false))
         assertEquals(NavigationAction.PAUSE, handler.handleKey(KeyEvent.KEYCODE_MEDIA_PAUSE, 0, false))
 
-        // 3. Info banner
-        assertEquals(NavigationAction.SHOW_INFO, handler.handleKey(KeyEvent.KEYCODE_DPAD_UP, 0, false))
-        assertEquals(NavigationAction.HIDE_INFO, handler.handleKey(KeyEvent.KEYCODE_DPAD_DOWN, 0, false))
+        // 3. Info / Menu
+        assertEquals(NavigationAction.SHOW_INFO, handler.handleKey(KeyEvent.KEYCODE_INFO, 0, false))
+        assertEquals(NavigationAction.SHOW_INFO, handler.handleKey(KeyEvent.KEYCODE_MENU, 0, false))
 
         // 4. Back navigation
         assertEquals(NavigationAction.EXIT, handler.handleKey(KeyEvent.KEYCODE_BACK, 0, false))
@@ -100,9 +114,13 @@ class PlayerNavigationTest {
         assertEquals(NavigationAction.PREVIOUS_CHANNEL, handler.handleKey(KeyEvent.KEYCODE_DPAD_LEFT, 0, false))
 
         // Subsequent held repeats (repeatCount > 0) are suppressed (debounced)
+        assertEquals(NavigationAction.NONE, handler.handleKey(KeyEvent.KEYCODE_DPAD_UP, 1, false))
+        assertEquals(NavigationAction.NONE, handler.handleKey(KeyEvent.KEYCODE_DPAD_DOWN, 1, false))
         assertEquals(NavigationAction.NONE, handler.handleKey(KeyEvent.KEYCODE_DPAD_RIGHT, 1, false))
         assertEquals(NavigationAction.NONE, handler.handleKey(KeyEvent.KEYCODE_DPAD_RIGHT, 2, false))
         assertEquals(NavigationAction.NONE, handler.handleKey(KeyEvent.KEYCODE_DPAD_LEFT, 1, false))
+        assertEquals(NavigationAction.NONE, handler.handleKey(KeyEvent.KEYCODE_CHANNEL_UP, 1, false))
+        assertEquals(NavigationAction.NONE, handler.handleKey(KeyEvent.KEYCODE_CHANNEL_DOWN, 1, false))
         assertEquals(NavigationAction.NONE, handler.handleKey(KeyEvent.KEYCODE_MEDIA_NEXT, 1, false))
         assertEquals(NavigationAction.NONE, handler.handleKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS, 1, false))
     }
@@ -111,7 +129,9 @@ class PlayerNavigationTest {
     fun handleKey_whenErrorOverlayVisible_handlesRecoveryNavigation() {
         val handler = NavigationKeyHandler()
 
-        // Left/Right switches channel to recover
+        // Up/Down/Left/Right switches channel to recover
+        assertEquals(NavigationAction.PREVIOUS_CHANNEL, handler.handleKey(KeyEvent.KEYCODE_DPAD_UP, 0, true))
+        assertEquals(NavigationAction.NEXT_CHANNEL, handler.handleKey(KeyEvent.KEYCODE_DPAD_DOWN, 0, true))
         assertEquals(NavigationAction.PREVIOUS_CHANNEL, handler.handleKey(KeyEvent.KEYCODE_DPAD_LEFT, 0, true))
         assertEquals(NavigationAction.NEXT_CHANNEL, handler.handleKey(KeyEvent.KEYCODE_DPAD_RIGHT, 0, true))
 

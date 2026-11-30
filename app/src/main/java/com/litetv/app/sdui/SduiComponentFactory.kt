@@ -159,7 +159,6 @@ class SduiComponentFactory(private val context: Context) {
             holder.itemView.tag = channel.streamUrl
             holder.itemView.setOnClickListener { onChannelClick(channel) }
             holder.itemView.isFocusable = true
-            holder.itemView.isFocusableInTouchMode = true
 
             // Scale animation on focus for TV feel
             holder.itemView.setOnFocusChangeListener { v, hasFocus ->
