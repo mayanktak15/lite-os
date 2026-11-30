@@ -157,7 +157,7 @@ class AppUpdateManager(private val context: Context) {
             }
         }
 
-        val updatesDir = File(activity.cacheDir, "updates").apply { mkdirs() }
+        val updatesDir = (activity.getExternalFilesDir("updates") ?: File(activity.cacheDir, "updates")).apply { mkdirs() }
         val apkFile = File(updatesDir, "litetv_update_${config.latestVersionCode}.apk")
 
         try {

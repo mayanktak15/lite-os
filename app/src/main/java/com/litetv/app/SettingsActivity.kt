@@ -10,9 +10,11 @@ import androidx.appcompat.app.AppCompatActivity
 import com.litetv.app.iptv.PlaylistRepository
 import com.litetv.app.sdui.SduiConfigRepository
 import com.litetv.app.update.AppUpdateManager
-import com.litetv.app.update.AppUpdateStatus
 import com.litetv.app.update.DownloadPhase
 import com.litetv.app.update.DownloadProgress
+import com.litetv.app.update.GitHubUpdateChecker
+import com.litetv.app.update.GitHubUpdateResult
+import com.litetv.app.update.toAppUpdateConfig
 import android.widget.ProgressBar
 import kotlinx.coroutines.*
 import java.text.SimpleDateFormat
@@ -315,53 +317,34 @@ class SettingsActivity : AppCompatActivity() {
         if (updateDownloadJob?.isActive == true) return
         scope.launch {
             checkUpdatesButton.isEnabled = false
-            updateStatusText.text = "Status: Checking for updates…"
-            val config = withContext(Dispatchers.IO) {
-                configRepository.fetchRemoteConfig(force = true)
-            }
-            if (config == null) {
-                updateStatusText.text = "Status: Update check failed — press Check for Application Updates to retry"
-                checkUpdatesButton.isEnabled = true
-                return@launch
-            }
-
-            when (val status = updateManager.checkUpdate(config.appUpdate)) {
-                is AppUpdateStatus.UpdateAvailable -> {
-                    val mandatoryNote = if (status.isMandatory) {
-                        "\n\nThis update is required to continue using all features."
-                    } else {
-                        ""
-                    }
-                    updateStatusText.text = "Status: New version available (v${status.config.latestVersionName})"
+            updateStatusText.text = "Status: Checking GitHub Releases…"
+            val checker = GitHubUpdateChecker(updateManager.currentVersionName)
+            when (val result = checker.checkForUpdate()) {
+                is GitHubUpdateResult.UpdateAvailable -> {
+                    val release = result.release
+                    updateStatusText.text =
+                        "Status: New version available (v${result.latestVersion})\n${release.body}"
                     checkUpdatesButton.isEnabled = true
                     AlertDialog.Builder(this@SettingsActivity)
-                        .setTitle(if (status.isMandatory) "Required Update Available" else "Update Available")
+                        .setTitle("${getString(R.string.app_name)} Update Available")
                         .setMessage(
-                            "Installed: v${status.currentVersionName} (Build ${status.currentVersionCode})\n" +
-                            "Available: v${status.config.latestVersionName} (Build ${status.config.latestVersionCode})\n\n" +
-                            "${status.config.releaseNotes}$mandatoryNote"
+                            "Current version: v${result.currentVersion}\n" +
+                            "Latest version: v${result.latestVersion}\n\n" +
+                            "Release notes:\n${release.body}"
                         )
-                        .setPositiveButton("Download and Install") { _, _ ->
-                            if (!status.config.apkDownloadUrl.isNullOrEmpty()) {
-                                startApkDownload(status.config)
-                            } else {
-                                updateManager.openUpdateChannel(this@SettingsActivity, status.config.updateUrl)
-                            }
+                        .setPositiveButton("Download update") { _, _ ->
+                            startApkDownload(release.toAppUpdateConfig())
                         }
-                        .setNegativeButton(if (status.isMandatory) "Exit App" else "Later") { _, _ ->
-                            if (status.isMandatory) {
-                                finishAffinity()
-                            }
-                        }
-                        .setCancelable(!status.isMandatory)
+                        .setNegativeButton("Later", null)
+                        .setCancelable(true)
                         .show()
                 }
-                is AppUpdateStatus.UpToDate -> {
-                    updateStatusText.text = "Status: Up to date (v${updateManager.currentVersionName})"
+                is GitHubUpdateResult.UpToDate -> {
+                    updateStatusText.text = "Status: Up to date (v${result.currentVersion})"
                     checkUpdatesButton.isEnabled = true
                 }
-                is AppUpdateStatus.Error -> {
-                    updateStatusText.text = "Status: Check failed (${status.message}) — press Check to retry"
+                is GitHubUpdateResult.Error -> {
+                    updateStatusText.text = "Status: ${result.message}"
                     checkUpdatesButton.isEnabled = true
                 }
             }
