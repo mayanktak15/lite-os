@@ -45,9 +45,9 @@ jobs:
       - name: Build Debug APK
         run: |
           if [ -f "./gradlew" ]; then
-            ./gradlew assembleDebug
+            ./gradlew assembleDebug -Dorg.gradle.java.home="${JAVA_HOME}"
           else
-            gradle assembleDebug
+            gradle assembleDebug -Dorg.gradle.java.home="${JAVA_HOME}"
           fi
 
       - name: Find generated APK files
