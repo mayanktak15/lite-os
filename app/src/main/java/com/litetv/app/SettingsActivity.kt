@@ -52,6 +52,11 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var configStatusText: TextView
     private lateinit var appVersionText: TextView
     private lateinit var updateStatusText: TextView
+    private lateinit var sourceProgressContainer: View
+    private lateinit var sourceProgressText: TextView
+    private lateinit var sourceFeedbackText: TextView
+    private var isSourceOperationInFlight = false
+    private var initialFocusApplied = false
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
@@ -70,35 +75,84 @@ class SettingsActivity : AppCompatActivity() {
         configStatusText = findViewById(R.id.configStatus)
         appVersionText = findViewById(R.id.appVersionText)
         updateStatusText = findViewById(R.id.updateStatusText)
+        sourceProgressContainer = findViewById(R.id.sourceProgressContainer)
+        sourceProgressText = findViewById(R.id.sourceProgressText)
+        sourceFeedbackText = findViewById(R.id.sourceFeedbackText)
 
         setupSourceButtons()
         setupRefreshButton()
         setupSduiConfigSection()
         setupAppUpdateSection()
+        restoreCustomUrlIfActive()
         updateStatusDisplay()
+        loadCachedCatalogueAndRefreshUi()
+    }
 
-        // Focus first setting item on launch for immediate TV remote usability
-        findViewById<View>(R.id.sourceIptvOrgIndia)?.post {
-            findViewById<View>(R.id.sourceIptvOrgIndia)?.requestFocus()
+    override fun onResume() {
+        super.onResume()
+        if (!initialFocusApplied) {
+            applyInitialSourceFocus()
+        }
+    }
+
+    private fun applyInitialSourceFocus() {
+        val firstVisibleSource = listOf(
+            R.id.sourceIptvOrgIndia,
+            R.id.sourceIptvOrgNews,
+            R.id.sourceWorldIptv
+        ).firstNotNullOfOrNull { id ->
+            findViewById<View>(id)?.takeIf { it.visibility == View.VISIBLE }
+        } ?: return
+
+        firstVisibleSource.viewTreeObserver.addOnGlobalLayoutListener(
+            object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
+                override fun onGlobalLayout() {
+                    firstVisibleSource.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                    if (!initialFocusApplied && currentFocus == null) {
+                        initialFocusApplied = firstVisibleSource.requestFocus()
+                    }
+                }
+            }
+        )
+        firstVisibleSource.post {
+            if (!initialFocusApplied) {
+                initialFocusApplied = firstVisibleSource.requestFocus()
+            }
+        }
+    }
+
+    private fun loadCachedCatalogueAndRefreshUi() {
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                playlistRepository.loadFromCache()
+            }
+            updateStatusDisplay()
+            updateAllSourceHighlights()
         }
     }
 
     private fun setupSourceButtons() {
-        val sources = getActiveSources()
-        val cardIds = listOf(
-            R.id.sourceIptvOrgIndia,
-            R.id.sourceIptvOrgNews,
-            R.id.sourceWorldIptv
+        val slots = SettingsSourceHelper.resolvePresetSlots(getActiveSources(), maxSlots = 3)
+        val cardConfigs = listOf(
+            Triple(R.id.sourceIptvOrgIndia, R.id.sourceIptvOrgIndiaLabel, R.id.sourceIptvOrgIndiaStatus),
+            Triple(R.id.sourceIptvOrgNews, R.id.sourceIptvOrgNewsLabel, R.id.sourceIptvOrgNewsStatus),
+            Triple(R.id.sourceWorldIptv, R.id.sourceWorldIptvLabel, R.id.sourceWorldIptvStatus)
         )
 
-        for (i in cardIds.indices) {
-            val cardId = cardIds[i]
-            val source = sources.getOrNull(i)
+        for (i in cardConfigs.indices) {
+            val (cardId, labelId, _) = cardConfigs[i]
+            val cardView = findViewById<View>(cardId) ?: continue
+            val source = slots.getOrNull(i)
             if (source != null) {
-                findViewById<View>(cardId)?.setOnClickListener {
+                cardView.visibility = View.VISIBLE
+                findViewById<TextView>(labelId)?.text = source.second
+                cardView.setOnClickListener {
                     selectSource(source.first, source.second)
                 }
                 updateSourceHighlight(cardId, source.first)
+            } else {
+                cardView.visibility = View.GONE
+                cardView.setOnClickListener(null)
             }
         }
 
@@ -161,34 +215,83 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun selectSource(url: String, name: String) {
+        if (isSourceOperationInFlight) return
         scope.launch {
-            Toast.makeText(this@SettingsActivity, "Switching to $name…", Toast.LENGTH_SHORT).show()
-            val success = playlistRepository.switchSource(url)
-            if (success) {
-                Toast.makeText(this@SettingsActivity, "Loaded ${playlistRepository.channels.size} channels", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(this@SettingsActivity, "Failed to load playlist", Toast.LENGTH_SHORT).show()
+            setSourceOperationInFlight(true, "Loading playlist from $name…")
+            sourceFeedbackText.visibility = View.GONE
+            try {
+                val success = playlistRepository.switchSource(url)
+                if (success) {
+                    showSourceFeedback(
+                        "Loaded ${playlistRepository.channels.size} channels from $name.",
+                        isError = false
+                    )
+                    updateAllSourceHighlights()
+                } else {
+                    val reason = playlistRepository.lastSyncResult?.message ?: "Network or parse error"
+                    showSourceFeedback(
+                        "Failed to load $name ($reason). Previous source kept — select again or press Refresh to retry.",
+                        isError = true
+                    )
+                }
+                updateStatusDisplay()
+            } finally {
+                setSourceOperationInFlight(false)
             }
-            updateStatusDisplay()
-            updateAllSourceHighlights()
         }
     }
 
     private fun refreshPlaylist() {
+        if (isSourceOperationInFlight) return
         scope.launch {
-            Toast.makeText(this@SettingsActivity, "Refreshing playlist…", Toast.LENGTH_SHORT).show()
-            val result = playlistRepository.syncCatalogue(force = true)
-            if (result.success) {
-                Toast.makeText(
-                    this@SettingsActivity,
-                    "Catalogue updated: ${playlistRepository.channels.size} channels",
-                    Toast.LENGTH_SHORT
-                ).show()
-            } else {
-                Toast.makeText(this@SettingsActivity, "Refresh failed: ${result.message}", Toast.LENGTH_SHORT).show()
+            setSourceOperationInFlight(true, "Refreshing active playlist…")
+            sourceFeedbackText.visibility = View.GONE
+            try {
+                val result = playlistRepository.syncCatalogue(force = true)
+                if (result.success) {
+                    showSourceFeedback(
+                        "Catalogue updated: ${playlistRepository.channels.size} channels.",
+                        isError = false
+                    )
+                } else {
+                    showSourceFeedback(
+                        "Refresh failed (${result.message}). Press Refresh to retry.",
+                        isError = true
+                    )
+                }
+                updateStatusDisplay()
+            } finally {
+                setSourceOperationInFlight(false)
             }
-            updateStatusDisplay()
         }
+    }
+
+    private fun setSourceOperationInFlight(inFlight: Boolean, message: String? = null) {
+        isSourceOperationInFlight = inFlight
+        sourceProgressContainer.visibility = if (inFlight) View.VISIBLE else View.GONE
+        if (message != null) {
+            sourceProgressText.text = message
+        }
+
+        val interactiveIds = listOf(
+            R.id.sourceIptvOrgIndia,
+            R.id.sourceIptvOrgNews,
+            R.id.sourceWorldIptv,
+            R.id.btnApplyCustomUrl,
+            R.id.refreshButton
+        )
+        for (id in interactiveIds) {
+            findViewById<View>(id)?.isEnabled = !inFlight
+        }
+        customUrlInput.isEnabled = !inFlight
+    }
+
+    private fun showSourceFeedback(message: String, isError: Boolean) {
+        sourceFeedbackText.text = message
+        sourceFeedbackText.setTextColor(
+            getColor(if (isError) R.color.accent else R.color.text_secondary)
+        )
+        sourceFeedbackText.visibility = View.VISIBLE
     }
 
     private fun checkForAppUpdates() {
@@ -245,21 +348,51 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         val count = playlistRepository.channels.size
-        channelCountText.text = getString(R.string.channel_count, count)
+        channelCountText.text = SettingsSourceHelper.formatChannelCountStatus(
+            channelCount = count,
+            lastRefreshTime = lastRefresh,
+            formattedCount = getString(R.string.channel_count, count)
+        )
 
         // Diff & Config Diagnostics
-        diffSummaryText.text = "Last Sync Diff: ${playlistRepository.lastDiffSummary}"
+        diffSummaryText.text = if (count == 0 && lastRefresh == 0L) {
+            "Last Sync Diff: Not synced yet"
+        } else {
+            "Last Sync Diff: ${playlistRepository.lastDiffSummary}"
+        }
         configStatusText.text = "SDUI Config: ${configRepository.lastSyncStatus}"
     }
 
+    private fun restoreCustomUrlIfActive() {
+        val activeUrl = playlistRepository.activeSourceUrl
+        val presetSlots = SettingsSourceHelper.resolvePresetSlots(getActiveSources(), maxSlots = 3)
+        if (SettingsSourceHelper.isCustomSourceActive(activeUrl, presetSlots)) {
+            if (customUrlInput.text.isNullOrBlank()) {
+                customUrlInput.setText(activeUrl)
+            }
+        }
+    }
+
     private fun updateAllSourceHighlights() {
-        val sources = getActiveSources()
+        val slots = SettingsSourceHelper.resolvePresetSlots(getActiveSources(), maxSlots = 3)
         val cardIds = listOf(R.id.sourceIptvOrgIndia, R.id.sourceIptvOrgNews, R.id.sourceWorldIptv)
         for (i in cardIds.indices) {
-            val source = sources.getOrNull(i)
+            val source = slots.getOrNull(i)
             if (source != null) {
                 updateSourceHighlight(cardIds[i], source.first)
             }
+        }
+
+        val customStatusView = findViewById<TextView>(R.id.sourceCustomStatus)
+        val activeUrl = playlistRepository.activeSourceUrl
+        if (SettingsSourceHelper.isCustomSourceActive(activeUrl, slots)) {
+            customStatusView?.text = "● Active"
+            customStatusView?.setTextColor(getColor(R.color.accent))
+            if (customUrlInput.text.isNullOrBlank()) {
+                customUrlInput.setText(activeUrl)
+            }
+        } else {
+            customStatusView?.text = ""
         }
     }
 
@@ -283,6 +416,35 @@ class SettingsActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         scope.cancel()
+    }
+}
+
+internal object SettingsSourceHelper {
+    fun resolvePresetSlots(
+        sources: List<Pair<String, String>>,
+        maxSlots: Int = 3
+    ): List<Pair<String, String>?> {
+        return List(maxSlots) { index -> sources.getOrNull(index) }
+    }
+
+    fun isCustomSourceActive(
+        activeUrl: String,
+        presetSlots: List<Pair<String, String>?>
+    ): Boolean {
+        if (activeUrl.isBlank()) return false
+        return presetSlots.filterNotNull().none { it.first == activeUrl }
+    }
+
+    fun formatChannelCountStatus(
+        channelCount: Int,
+        lastRefreshTime: Long,
+        formattedCount: String
+    ): String {
+        return if (channelCount == 0 && lastRefreshTime == 0L) {
+            "Channels: Not loaded yet"
+        } else {
+            formattedCount
+        }
     }
 }
 

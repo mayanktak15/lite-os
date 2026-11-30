@@ -53,6 +53,7 @@
                 android:layout_height="wrap_content">
 
                 <TextView
+                    android:id="@+id/sourceIptvOrgIndiaLabel"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -74,6 +75,7 @@
                 android:layout_height="wrap_content">
 
                 <TextView
+                    android:id="@+id/sourceIptvOrgNewsLabel"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -95,6 +97,7 @@
                 android:layout_height="wrap_content">
 
                 <TextView
+                    android:id="@+id/sourceWorldIptvLabel"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -118,11 +121,25 @@
                 android:gravity="start|center_vertical"
                 android:focusable="false">
 
-                <TextView
-                    android:layout_width="wrap_content"
+                <LinearLayout
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="@string/custom_url"
-                    style="@style/TextStyle.Body" />
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/custom_url"
+                        style="@style/TextStyle.Body" />
+
+                    <TextView
+                        android:id="@+id/sourceCustomStatus"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        style="@style/TextStyle.Caption" />
+                </LinearLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -165,6 +182,41 @@
                 android:background="@color/card_dark"
                 android:layout_marginTop="@dimen/section_spacing"
                 android:layout_marginBottom="@dimen/section_spacing" />
+
+            <!-- Persistent source operation progress and feedback -->
+            <LinearLayout
+                android:id="@+id/sourceProgressContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:visibility="gone">
+
+                <ProgressBar
+                    style="?android:attr/progressBarStyleSmall"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:indeterminate="true" />
+
+                <TextView
+                    android:id="@+id/sourceProgressText"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="12dp"
+                    style="@style/TextStyle.Caption" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/sourceFeedbackText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="4dp"
+                android:paddingBottom="8dp"
+                android:visibility="gone"
+                style="@style/TextStyle.Caption" />
 
             <!-- Refresh button -->
             <TextView

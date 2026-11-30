@@ -8,6 +8,7 @@ import android.widget.ImageView
 import com.litetv.app.R
 import com.litetv.app.network.HttpClient
 import kotlinx.coroutines.*
+import java.lang.ref.WeakReference
 
 /**
  * Bounded in-memory image cache for channel logos.
@@ -44,7 +45,7 @@ class ImageCache private constructor() {
     }
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private val loadingUrls = HashSet<String>()
+    private val loadCoordinator = ImageLoadCoordinator<ImageView>()
 
     /**
      * Load an image into an ImageView asynchronously.
@@ -52,9 +53,13 @@ class ImageCache private constructor() {
      */
     fun loadImage(url: String, imageView: ImageView) {
         if (url.isEmpty()) {
+            imageView.tag = null
             imageView.setImageResource(R.drawable.ic_placeholder)
             return
         }
+
+        // Tag the view with URL to avoid stale loads in RecyclerView
+        imageView.tag = url
 
         // Check cache first
         val cached = cache.get(url)
@@ -66,31 +71,27 @@ class ImageCache private constructor() {
         // Set placeholder while loading
         imageView.setImageResource(R.drawable.ic_placeholder)
 
-        // Tag the view with URL to avoid stale loads in RecyclerView
-        imageView.tag = url
-
-        // Don't duplicate in-flight requests for the same URL
-        synchronized(loadingUrls) {
-            if (url in loadingUrls) return
-            loadingUrls.add(url)
-        }
+        // Deduplicate in-flight requests while registering all waiting views
+        if (!loadCoordinator.enqueue(url, imageView)) return
 
         scope.launch {
             try {
                 val bitmap = fetchAndDecode(url)
-                synchronized(loadingUrls) { loadingUrls.remove(url) }
+                val waiters = loadCoordinator.complete(url)
 
                 if (bitmap != null) {
                     cache.put(url, bitmap)
                     withContext(Dispatchers.Main) {
-                        // Only set if the ImageView still shows the same URL
-                        if (imageView.tag == url) {
-                            imageView.setImageBitmap(bitmap)
+                        for (view in waiters) {
+                            // Only set if the ImageView still shows the same URL
+                            if (view.tag == url) {
+                                view.setImageBitmap(bitmap)
+                            }
                         }
                     }
                 }
             } catch (e: Exception) {
-                synchronized(loadingUrls) { loadingUrls.remove(url) }
+                loadCoordinator.fail(url)
                 Log.e(TAG, "Failed to load image: ${url.take(80)}", e)
             }
         }
@@ -141,6 +142,49 @@ class ImageCache private constructor() {
      */
     fun clear() {
         cache.evictAll()
-        synchronized(loadingUrls) { loadingUrls.clear() }
+        loadCoordinator.clear()
+    }
+}
+
+/**
+ * Coordinates in-flight image requests so duplicate URLs trigger a single fetch
+ * while notifying all weakly-referenced waiting views upon completion.
+ */
+internal class ImageLoadCoordinator<V : Any> {
+    private val pendingLoads = HashMap<String, MutableList<WeakReference<V>>>()
+
+    /**
+     * Register [view] as waiting for [url].
+     * Returns true if this is the first waiter and the caller should start fetching.
+     */
+    fun enqueue(url: String, view: V): Boolean {
+        synchronized(pendingLoads) {
+            val existing = pendingLoads[url]
+            if (existing != null) {
+                existing.add(WeakReference(view))
+                return false
+            }
+            pendingLoads[url] = mutableListOf(WeakReference(view))
+            return true
+        }
+    }
+
+    /**
+     * Complete the in-flight request for [url] and return all still-alive waiting views.
+     */
+    fun complete(url: String): List<V> {
+        val refs = synchronized(pendingLoads) { pendingLoads.remove(url) } ?: return emptyList()
+        return refs.mapNotNull { it.get() }
+    }
+
+    /**
+     * Mark the in-flight request for [url] as failed so future requests can retry.
+     */
+    fun fail(url: String) {
+        synchronized(pendingLoads) { pendingLoads.remove(url) }
+    }
+
+    fun clear() {
+        synchronized(pendingLoads) { pendingLoads.clear() }
     }
 }

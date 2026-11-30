@@ -38,7 +38,11 @@ data class CatalogueSyncResult(
 class PlaylistRepository(
     private val context: Context,
     diskCacheOverride: DiskCache? = null,
-    prefsOverride: SharedPreferences? = null
+    prefsOverride: SharedPreferences? = null,
+    private val httpFetcher: (String, Int, String?, String?) -> HttpResult =
+        { url, maxSize, ifNoneMatch, ifModifiedSince ->
+            HttpClient.fetchStringConditional(url, maxSize, ifNoneMatch, ifModifiedSince)
+        }
 ) {
 
     private val diskCache = diskCacheOverride ?: DiskCache(context)
@@ -164,12 +168,13 @@ class PlaylistRepository(
 
     /**
      * Switch to a different playlist source and sync.
+     * Commits [activeSourceUrl] and replaces the cache only after fetch and parse succeed.
      */
     suspend fun switchSource(url: String): Boolean = withContext(Dispatchers.IO) {
-        activeSourceUrl = url
-        // Reset cached metadata for new source to force clean download
-        diskCache.delete(PLAYLIST_CACHE_KEY)
-        val result = syncRemote(url, force = true)
+        val result = syncRemote(url, force = true, requireRemoteSuccess = true)
+        if (result.success) {
+            activeSourceUrl = url
+        }
         lastSyncResult = result
         result.success
     }
@@ -199,17 +204,21 @@ class PlaylistRepository(
      * Synchronize playlist from remote source with conditional HTTP,
      * atomic caching, diff computation, and safe fallback.
      */
-    private fun syncRemote(url: String, force: Boolean): CatalogueSyncResult {
+    private fun syncRemote(
+        url: String,
+        force: Boolean,
+        requireRemoteSuccess: Boolean = false
+    ): CatalogueSyncResult {
         return try {
             val meta = if (!force) diskCache.getMetadata(PLAYLIST_CACHE_KEY) else null
             val ifNoneMatch = meta?.etag
             val ifModifiedSince = meta?.lastModified
 
-            val httpResult: HttpResult = HttpClient.fetchStringConditional(
-                url = url,
-                maxSize = MAX_PLAYLIST_SIZE,
-                ifNoneMatch = ifNoneMatch,
-                ifModifiedSince = ifModifiedSince
+            val httpResult: HttpResult = httpFetcher(
+                url,
+                MAX_PLAYLIST_SIZE,
+                ifNoneMatch,
+                ifModifiedSince
             )
 
             // 1. Handle HTTP 304 Not Modified
@@ -229,9 +238,10 @@ class PlaylistRepository(
             val data = httpResult.body
             if (httpResult.statusCode != HttpURLConnection.HTTP_OK || data.isNullOrEmpty()) {
                 Log.w(TAG, "Remote fetch failed with status ${httpResult.statusCode}")
+                val fallbackAvailable = !requireRemoteSuccess && channels.isNotEmpty()
                 return CatalogueSyncResult(
-                    success = channels.isNotEmpty(),
-                    fromCache = channels.isNotEmpty(),
+                    success = fallbackAvailable,
+                    fromCache = fallbackAvailable,
                     channelCount = channels.size,
                     message = "Network error (HTTP ${httpResult.statusCode})"
                 )
@@ -298,9 +308,10 @@ class PlaylistRepository(
 
         } catch (e: Exception) {
             Log.e(TAG, "Catalogue sync error for $url", e)
+            val fallbackAvailable = !requireRemoteSuccess && channels.isNotEmpty()
             CatalogueSyncResult(
-                success = channels.isNotEmpty(),
-                fromCache = channels.isNotEmpty(),
+                success = fallbackAvailable,
+                fromCache = fallbackAvailable,
                 channelCount = channels.size,
                 message = "Sync failed: ${e.message}"
             )

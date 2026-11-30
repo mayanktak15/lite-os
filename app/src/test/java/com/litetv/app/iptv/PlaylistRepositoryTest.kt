@@ -2,6 +2,8 @@ package com.litetv.app.iptv
 
 import android.content.ContextWrapper
 import com.litetv.app.cache.DiskCache
+import com.litetv.app.network.HttpResult
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -85,5 +87,49 @@ class PlaylistRepositoryTest {
         assertTrue(grouped.containsKey("Sports"))
         assertEquals(1, grouped["News"]?.size)
         assertEquals(1, grouped["Sports"]?.size)
+    }
+
+    @Test
+    fun switchSource_whenFetchFails_preservesPriorSourceChannelsAndCache() = runBlocking {
+        diskCache.write(PlaylistRepository.PLAYLIST_CACHE_KEY, sampleM3u)
+        val repo = PlaylistRepository(
+            ContextWrapper(null),
+            diskCacheOverride = diskCache,
+            httpFetcher = { _, _, _, _ -> HttpResult(statusCode = 500, body = null) }
+        )
+        repo.loadFromCache()
+        val originalSource = repo.activeSourceUrl
+
+        val switched = repo.switchSource("https://example.com/broken.m3u")
+
+        assertFalse(switched)
+        assertEquals(originalSource, repo.activeSourceUrl)
+        assertEquals(2, repo.channels.size)
+        assertEquals(sampleM3u, diskCache.read(PlaylistRepository.PLAYLIST_CACHE_KEY))
+    }
+
+    @Test
+    fun switchSource_whenFetchSucceeds_updatesActiveSourceChannelsAndCache() = runBlocking {
+        diskCache.write(PlaylistRepository.PLAYLIST_CACHE_KEY, sampleM3u)
+        val newM3u = """
+            #EXTM3U
+            #EXTINF:-1 tvg-id="BBC" tvg-name="BBC World" group-title="News",BBC World
+            https://example.com/stream/bbc.m3u8
+        """.trimIndent()
+        val newUrl = "https://example.com/world.m3u"
+        val repo = PlaylistRepository(
+            ContextWrapper(null),
+            diskCacheOverride = diskCache,
+            httpFetcher = { _, _, _, _ -> HttpResult(statusCode = 200, body = newM3u) }
+        )
+        repo.loadFromCache()
+
+        val switched = repo.switchSource(newUrl)
+
+        assertTrue(switched)
+        assertEquals(newUrl, repo.activeSourceUrl)
+        assertEquals(1, repo.channels.size)
+        assertEquals("BBC World", repo.channels[0].name)
+        assertEquals(newM3u, diskCache.read(PlaylistRepository.PLAYLIST_CACHE_KEY))
     }
 }
